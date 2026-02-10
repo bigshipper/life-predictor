@@ -175,10 +175,10 @@ def top(limit: int, fmt: str):
 
         click.echo(json.dumps([p.model_dump() for p in sorted_preds], indent=2))
     else:
-        click.echo(f"{'Contact':<30} {'1h':>6} {'6h':>6} {'24h':>6} {'Last':>12}")
-        click.echo("-" * 66)
+        click.echo(f"{'Contact':<25} {'ETA':>10} {'1h':>6} {'6h':>6} {'24h':>6} {'Last':>10}")
+        click.echo("-" * 69)
         for p in sorted_preds:
-            name = (p.display_name or p.counterparty_id)[:29]
+            name = (p.display_name or p.counterparty_id)[:24]
             last = ""
             if p.last_contact_ts:
                 ago = time.time() - p.last_contact_ts
@@ -188,9 +188,10 @@ def top(limit: int, fmt: str):
                     last = f"{ago/3600:.0f}h ago"
                 else:
                     last = f"{ago/86400:.0f}d ago"
+            eta = p.likely_within or "—"
             click.echo(
-                f"{name:<30} {p.p_within_1h:>5.0%} {p.p_within_6h:>5.0%} "
-                f"{p.p_within_24h:>5.0%} {last:>12}"
+                f"{name:<25} {eta:>10} {p.p_within_1h:>5.0%} {p.p_within_6h:>5.0%} "
+                f"{p.p_within_24h:>5.0%} {last:>10}"
             )
 
 

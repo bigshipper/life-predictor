@@ -6,6 +6,8 @@ export interface Prediction {
   p_within_1h: number;
   p_within_6h: number;
   p_within_24h: number;
+  likely_within_seconds: number;
+  likely_within: string;
   likely_windows: string[];
   current_bin: number;
   last_contact_ts: number | null;

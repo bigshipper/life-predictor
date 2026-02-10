@@ -26,7 +26,7 @@ HAZARD_BIN_EDGES = [0, 300, 1800, 7200, 21600, 86400, 604800, float("inf")]
 HAZARD_N_BINS = len(HAZARD_BIN_EDGES) - 1  # 7
 
 # Feature dimensions
-FEATURE_DIM = 12
+FEATURE_DIM = 16
 
 # File permissions
 DIR_PERMS = 0o700

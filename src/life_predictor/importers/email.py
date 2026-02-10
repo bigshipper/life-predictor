@@ -14,28 +14,51 @@ from life_predictor.store.models import Event
 
 logger = logging.getLogger(__name__)
 
-# macOS Mail.app stores its index here (versioned)
-MAIL_DB_GLOBS = sorted(Path.home().glob("Library/Mail/V*/MailData/Envelope Index"))
-
 
 def _find_mail_db() -> Path | None:
     candidates = sorted(Path.home().glob("Library/Mail/V*/MailData/Envelope Index"))
     return candidates[-1] if candidates else None
 
 
-# Simplified query for Mail.app Envelope Index
+# Mail.app V10 schema: sender/subject are FK integers into addresses/subjects tables.
+# Mailbox URL contains "Sent" for outbound messages.
 MAIL_QUERY = """
 SELECT
     m.ROWID as rowid,
     m.date_sent as date_sent,
-    m.subject as subject,
-    m.sender as sender,
-    a.address as recipient_address,
-    m.read as is_read
+    s.subject as subject_text,
+    sender_addr.address as sender_address,
+    m.mailbox as mailbox_id,
+    mb.url as mailbox_url,
+    m.conversation_id as conversation_id
 FROM messages m
-LEFT JOIN addresses a ON m.ROWID = a.message_id AND a.type = 0
+LEFT JOIN subjects s ON m.subject = s.ROWID
+LEFT JOIN addresses sender_addr ON m.sender = sender_addr.ROWID
+LEFT JOIN mailboxes mb ON m.mailbox = mb.ROWID
 WHERE m.ROWID > ?
+  AND m.deleted = 0
 ORDER BY m.ROWID
+"""
+
+# Get recipient address for outbound messages
+RECIPIENT_QUERY = """
+SELECT a.address
+FROM recipients r
+JOIN addresses a ON r.address = a.ROWID
+WHERE r.message = ? AND r.type = 0
+LIMIT 1
+"""
+
+# Detect "my" addresses: high-frequency senders (100+) who also appear as recipients.
+# This reliably identifies your own email addresses even with Gmail's "All Mail" layout,
+# filtering out newsletters (which send a lot but never appear as recipients).
+MY_ADDRESSES_QUERY = """
+SELECT a.address
+FROM messages m
+JOIN addresses a ON m.sender = a.ROWID
+WHERE a.ROWID IN (SELECT DISTINCT r.address FROM recipients r)
+GROUP BY a.address
+HAVING COUNT(*) >= 100
 """
 
 
@@ -78,63 +101,75 @@ class EmailImporter(BaseImporter):
             logger.error("Cannot open Mail.app database: %s", e)
             return []
 
-        events = []
+        # Discover "my" email addresses from Sent mailboxes
+        my_addresses: set[str] = set()
+        try:
+            for row in conn.execute(MY_ADDRESSES_QUERY).fetchall():
+                if row["address"]:
+                    my_addresses.add(row["address"].lower())
+        except sqlite3.OperationalError as e:
+            logger.warning("Could not detect sent addresses: %s", e)
+
+        logger.info("Detected %d 'my' email addresses", len(my_addresses))
+
+        # Fetch messages
         try:
             rows = conn.execute(MAIL_QUERY, (cursor_val,)).fetchall()
         except sqlite3.OperationalError as e:
-            logger.error("Mail.app query failed (schema mismatch?): %s", e)
+            logger.error("Mail.app query failed: %s", e)
             conn.close()
             return []
 
-        # Determine "my" email addresses from sent messages
-        my_addresses: set[str] = set()
-        try:
-            sent_rows = conn.execute(
-                "SELECT DISTINCT sender FROM messages WHERE mailbox_id IN "
-                "(SELECT ROWID FROM mailboxes WHERE type = 1) LIMIT 100"
-            ).fetchall()
-            for r in sent_rows:
-                if r["sender"]:
-                    my_addresses.add(r["sender"].lower())
-        except sqlite3.OperationalError:
-            pass
-        conn.close()
-
+        events = []
         for row in rows:
-            sender = (row["sender"] or "").strip()
-            subject = row["subject"] or ""
-            if not subject and not sender:
+            sender = (row["sender_address"] or "").strip().lower()
+            subject = row["subject_text"] or ""
+            mailbox_url = row["mailbox_url"] or ""
+            ts = row["date_sent"]
+
+            if not ts or ts == 0:
                 continue
 
-            # Determine direction
-            is_from_me = sender.lower() in my_addresses if my_addresses else False
+            # Determine direction: Sent/Drafts mailbox or sender is us
+            is_sent_mailbox = "sent" in mailbox_url.lower()
+            is_from_me = is_sent_mailbox or (sender in my_addresses)
             direction = "outbound" if is_from_me else "inbound"
 
-            counterparty = row["recipient_address"] if is_from_me else sender
-            if not counterparty:
-                counterparty = sender or "unknown"
+            # Determine counterparty
+            if is_from_me:
+                # For outbound, counterparty is the recipient
+                recip_row = conn.execute(RECIPIENT_QUERY, (row["rowid"],)).fetchone()
+                counterparty = recip_row["address"].lower() if recip_row and recip_row["address"] else "unknown"
+            else:
+                counterparty = sender if sender else "unknown"
 
-            text = subject  # Use subject as proxy for email content
-            stored_text, text_hash = redact_for_storage(text, self.opt_in_text)
-
-            ts = float(row["date_sent"]) if row["date_sent"] else 0.0
-            if ts == 0.0:
+            if counterparty == "unknown":
                 continue
+
+            # Use subject as text proxy
+            if subject:
+                stored_text, text_hash = redact_for_storage(subject, self.opt_in_text)
+            else:
+                stored_text, text_hash = None, ""
+
+            # conversation_id for threading
+            conv_id = str(row["conversation_id"]) if row["conversation_id"] else None
 
             events.append(
                 Event(
                     source="email",
                     source_id=str(row["rowid"]),
-                    ts=ts,
+                    ts=float(ts),
                     direction=direction,
-                    counterparty_id=counterparty.lower(),
-                    thread_id=None,
+                    counterparty_id=counterparty,
+                    thread_id=conv_id,
                     is_group=False,
                     text_hash=text_hash,
                     text=stored_text,
                 )
             )
 
+        conn.close()
         logger.info("Fetched %d email events (cursor > %d)", len(events), cursor_val)
         return events
 
@@ -152,19 +187,17 @@ class EmailImporter(BaseImporter):
             mail.login(self.config.email.imap_user, self.config.email.imap_token)
             mail.select("INBOX", readonly=True)
 
-            # Search for recent messages
             _, msg_ids = mail.search(None, "ALL")
             if not msg_ids[0]:
                 mail.logout()
                 return []
 
             ids = msg_ids[0].split()
-            # Only process messages after cursor
             cursor_val = int(cursor) if cursor is not None else 0
             ids_to_process = [i for i in ids if int(i) > cursor_val]
 
             events = []
-            for msg_id in ids_to_process[-1000:]:  # Limit batch size
+            for msg_id in ids_to_process[-1000:]:
                 _, data = mail.fetch(msg_id, "(RFC822)")
                 if not data or not data[0]:
                     continue
@@ -178,7 +211,6 @@ class EmailImporter(BaseImporter):
                 if not subject:
                     continue
 
-                # Parse date
                 from email.utils import parsedate_to_datetime
 
                 try:
@@ -194,7 +226,7 @@ class EmailImporter(BaseImporter):
                         source="email",
                         source_id=msg_id.decode() if isinstance(msg_id, bytes) else str(msg_id),
                         ts=ts,
-                        direction="inbound",  # INBOX = inbound
+                        direction="inbound",
                         counterparty_id=sender.lower(),
                         thread_id=msg.get("In-Reply-To"),
                         is_group=False,

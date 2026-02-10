@@ -27,6 +27,26 @@ logger = logging.getLogger(__name__)
 BIN_LABELS = ["<5m", "5-30m", "30m-2h", "2-6h", "6-24h", "1-7d", ">7d"]
 
 
+def format_duration(seconds: float) -> str:
+    """Convert seconds to a human-readable duration string."""
+    if seconds < 60:
+        return f"~{seconds:.0f}s"
+    if seconds < 3600:
+        m = seconds / 60
+        return f"~{m:.0f} min"
+    if seconds < 86400:
+        h = seconds / 3600
+        if h < 2:
+            m = (seconds % 3600) / 60
+            return f"~1h {m:.0f}m" if m >= 5 else "~1h"
+        return f"~{h:.0f}h"
+    d = seconds / 86400
+    if d < 2:
+        h = (seconds % 86400) / 3600
+        return f"~1d {h:.0f}h" if h >= 1 else "~1d"
+    return f"~{d:.0f}d"
+
+
 class PredictionWriter:
     def __init__(
         self,
@@ -54,14 +74,16 @@ class PredictionWriter:
 
             last_event = thread[-1]
 
-            # Build a synthetic "current" feature vector
-            # Use the last message as the "outbound" reference point
+            # Build feature vector with current time context
+            # Last message provides the conversation context (features 0-11)
+            # Current time provides the "when are we predicting" context (features 12-15)
             dummy_inbound = last_event  # placeholder
             features = extract_features(
                 last_event,
                 dummy_inbound,
                 thread,
                 stats.avg_response_time,
+                prediction_ts=now,
             )
 
             # Get global model prediction
@@ -79,6 +101,8 @@ class PredictionWriter:
             top_bins = np.argsort(probs)[::-1][:3]
             likely_windows = [BIN_LABELS[b] for b in top_bins if probs[b] > 0.1]
 
+            likely_sec = cumulative["likely_within_seconds"]
+
             predictions.append(
                 Prediction(
                     counterparty_id=cid,
@@ -86,6 +110,8 @@ class PredictionWriter:
                     p_within_1h=cumulative["p_within_1h"],
                     p_within_6h=cumulative["p_within_6h"],
                     p_within_24h=cumulative["p_within_24h"],
+                    likely_within_seconds=likely_sec,
+                    likely_within=format_duration(likely_sec),
                     likely_windows=likely_windows,
                     current_bin=current_bin,
                     last_contact_ts=stats.last_message_ts,

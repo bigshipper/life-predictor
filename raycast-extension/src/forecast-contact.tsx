@@ -15,8 +15,8 @@ function ContactDetail({ prediction: p }: { prediction: Prediction }) {
 | Within 24 hours | ${formatPercent(p.p_within_24h)} |
 
 ## Timing
+- **80% likely within**: ${p.likely_within || "Unknown"}
 - **Most likely window**: ${p.likely_windows.join(", ") || "Unknown"}
-- **Current bin**: ${BIN_LABELS[p.current_bin] || "Unknown"}
 - **Last contact**: ${formatTimeAgo(p.last_contact_ts)}
 - **Last direction**: ${p.direction_of_last === "inbound" ? "They messaged you" : "You messaged them"}
 
@@ -30,6 +30,7 @@ ${p.p_within_1h > 0.5 ? "They're likely to respond soon — a message now would 
       metadata={
         <Detail.Metadata>
           <Detail.Metadata.Label title="Contact" text={p.counterparty_id} />
+          <Detail.Metadata.Label title="80% Likely Within" text={p.likely_within || "—"} />
           <Detail.Metadata.Label title="1h" text={formatPercent(p.p_within_1h)} />
           <Detail.Metadata.Label title="6h" text={formatPercent(p.p_within_6h)} />
           <Detail.Metadata.Label title="24h" text={formatPercent(p.p_within_24h)} />
@@ -56,7 +57,7 @@ export default function ForecastContact() {
           icon={Icon.Person}
           title={p.display_name || p.counterparty_id}
           subtitle={formatPercent(p.p_within_6h)}
-          detail={<List.Item.Detail markdown={`**1h**: ${formatPercent(p.p_within_1h)} | **6h**: ${formatPercent(p.p_within_6h)} | **24h**: ${formatPercent(p.p_within_24h)}\n\nWindows: ${p.likely_windows.join(", ") || "—"}\nLast: ${formatTimeAgo(p.last_contact_ts)}`} />}
+          detail={<List.Item.Detail markdown={`**ETA**: ${p.likely_within || "—"} | **1h**: ${formatPercent(p.p_within_1h)} | **6h**: ${formatPercent(p.p_within_6h)} | **24h**: ${formatPercent(p.p_within_24h)}\n\nWindows: ${p.likely_windows.join(", ") || "—"}\nLast: ${formatTimeAgo(p.last_contact_ts)}`} />}
           actions={
             <ActionPanel>
               <Action.Push title="Full Forecast" target={<ContactDetail prediction={p} />} />

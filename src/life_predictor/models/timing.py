@@ -93,10 +93,26 @@ class DiscreteHazardModel:
         # 24h = 86400 is exactly the start of bin 5, so bins 0-4
         p_within_24h = cumsum[4]
 
+        # Interpolate CDF to find time at a given confidence threshold
+        edges = np.array(HAZARD_BIN_EDGES[:-1] + [604800])  # cap last bin at 7d
+        cumsum_arr = np.cumsum(probs)
+
+        def _time_at_confidence(threshold: float) -> float:
+            """Interpolate CDF to find time T where P(reply <= T) = threshold."""
+            for i in range(len(cumsum_arr)):
+                if cumsum_arr[i] >= threshold:
+                    prev_cum = cumsum_arr[i - 1] if i > 0 else 0.0
+                    frac = (threshold - prev_cum) / max(probs[i], 1e-10)
+                    bin_start = edges[i]
+                    bin_end = edges[i + 1] if i + 1 < len(edges) else edges[i] * 2
+                    return float(bin_start + frac * (bin_end - bin_start))
+            return float(edges[-1])
+
         return {
             "p_within_1h": float(np.clip(p_within_1h, 0, 1)),
             "p_within_6h": float(np.clip(p_within_6h, 0, 1)),
             "p_within_24h": float(np.clip(p_within_24h, 0, 1)),
+            "likely_within_seconds": _time_at_confidence(0.80),
         }
 
     def save(self, path: Path | None = None) -> None:

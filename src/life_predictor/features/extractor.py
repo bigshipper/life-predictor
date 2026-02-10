@@ -1,8 +1,9 @@
-"""Feature extraction: 12-dimensional vector per response pair."""
+"""Feature extraction: 16-dimensional vector per response pair."""
 
 from __future__ import annotations
 
 import math
+import time as time_mod
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,12 +28,13 @@ def extract_features(
     inbound: "Event",
     thread_events: list["Event"] | None = None,
     counterparty_avg_response: float | None = None,
+    prediction_ts: float | None = None,
 ) -> np.ndarray:
-    """Extract a 12-dimensional feature vector from an outbound->inbound pair.
+    """Extract a 16-dimensional feature vector from an outbound->inbound pair.
 
-    Features:
-      0-1: sin/cos of hour of day (÷24)
-      2-3: sin/cos of day of week (÷7)
+    Features (last message context):
+      0-1: sin/cos of hour of day of last message (÷24)
+      2-3: sin/cos of day of week of last message (÷7)
       4:   log1p(time_since_last_inbound) — time from last inbound before this outbound
       5:   log1p(time_since_last_outbound) — time from previous outbound
       6:   who_sent_last (0=them, 1=us)
@@ -41,8 +43,17 @@ def extract_features(
       9:   log1p(thread_length)
       10:  log1p(avg_response_time_for_counterparty)
       11:  is_group (0/1)
+
+    Features (current context — used at both train and predict time):
+      12-13: sin/cos of hour of day at prediction time (÷24)
+      14-15: sin/cos of day of week at prediction time (÷7)
+
+    During training, prediction_ts defaults to the inbound (response) timestamp.
+    During inference, prediction_ts should be time.time() (now).
     """
-    features = np.zeros(12, dtype=np.float32)
+    features = np.zeros(16, dtype=np.float32)
+
+    # --- Last message context (0-11) ---
 
     # Cyclical time encoding based on outbound message timestamp
     hour = hour_of_day(outbound.ts)
@@ -95,5 +106,14 @@ def extract_features(
 
     # is_group
     features[11] = 1.0 if outbound.is_group else 0.0
+
+    # --- Current context (12-15) ---
+    # During training: use response timestamp (when the reply actually came)
+    # During inference: use current time (now)
+    now = prediction_ts if prediction_ts is not None else inbound.ts
+    now_hour = hour_of_day(now)
+    now_dow = day_of_week(now)
+    features[12], features[13] = sin_cos_encode(now_hour, 24.0)
+    features[14], features[15] = sin_cos_encode(now_dow, 7.0)
 
     return features

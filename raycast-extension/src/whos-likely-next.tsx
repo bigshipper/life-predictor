@@ -25,9 +25,9 @@ export default function WhosLikelyNext() {
           key={p.counterparty_id}
           icon={Icon.Person}
           title={p.display_name || p.counterparty_id}
-          subtitle={`${formatPercent(p.p_within_6h)} within 6h`}
+          subtitle={p.likely_within ? `ETA: ${p.likely_within}` : `${formatPercent(p.p_within_6h)} within 6h`}
           accessories={[
-            { text: p.likely_windows[0] ? `Window: ${p.likely_windows[0]}` : "" },
+            { text: `${formatPercent(p.p_within_6h)} in 6h` },
             { text: formatTimeAgo(p.last_contact_ts) },
             { icon: p.direction_of_last === "inbound" ? Icon.ArrowDown : Icon.ArrowUp },
           ]}

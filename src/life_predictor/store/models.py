@@ -36,6 +36,8 @@ class Prediction(BaseModel):
     p_within_1h: float = 0.0
     p_within_6h: float = 0.0
     p_within_24h: float = 0.0
+    likely_within_seconds: float = 0.0  # 80% confidence CDF threshold
+    likely_within: str = ""  # human-readable, e.g. "~25 min"
     likely_windows: list[str] = []
     current_bin: int = 0
     last_contact_ts: float | None = None

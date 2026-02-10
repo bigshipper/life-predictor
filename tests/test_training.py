@@ -33,14 +33,14 @@ def test_extract_features():
         direction="inbound", counterparty_id="A", text_hash="h2",
     )
     features = extract_features(outbound, inbound)
-    assert features.shape == (12,)
+    assert features.shape == (16,)
     assert not np.any(np.isnan(features))
 
 
 def test_timing_model_fit_predict():
     model = DiscreteHazardModel()
     rng = np.random.RandomState(42)
-    X = rng.randn(100, 12).astype(np.float32)
+    X = rng.randn(100, 16).astype(np.float32)
     y = rng.randint(0, 7, size=100)
 
     model.fit(X, y)
@@ -62,7 +62,7 @@ def test_timing_model_cumulative_proba():
 def test_timing_model_save_load(tmp_path: Path):
     model = DiscreteHazardModel()
     rng = np.random.RandomState(42)
-    X = rng.randn(50, 12).astype(np.float32)
+    X = rng.randn(50, 16).astype(np.float32)
     y = rng.randint(0, 7, size=50)
     model.fit(X, y)
 
@@ -131,7 +131,7 @@ def test_end_to_end_train(event_store: EventStore, test_chat_db: Path, tmp_path:
 
     X = np.array(X_list)
     y = np.array(y_list)
-    assert X.shape[1] == 12
+    assert X.shape[1] == 16
 
     # Train
     model = DiscreteHazardModel()
